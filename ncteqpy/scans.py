@@ -35,7 +35,7 @@ class ParameterScan(ABC, jaml.YAMLWrapper):
     _profile_params: pd.DataFrame | None = None
     _profile_chi2: pd.DataFrame | None = None
     _profile_chi2_per_data: pd.DataFrame | None = None
-
+    _profile_penalty_per_data: pd.DataFrame | None = None
     _minimum_params: pd.DataFrame | None = None
     _minimum_chi2: float | None = None
 
@@ -369,6 +369,7 @@ class ParameterScan1D(ParameterScan):
                                     "outputPerDataBreakdown": None,
                                     "chi2Value": None,
                                     "perDataBreakdown": None,
+                                    "penaltyBreakdown": None
                                 }
                             ],
                         }
@@ -390,6 +391,7 @@ class ParameterScan1D(ParameterScan):
         profile_params: list[list[float]] = []
         profile_chi2: list[list[float]] = []
         profile_chi2_per_data: list[list[list[float]]] = []
+        profile_penalty_per_data: list[list[list[float]]] = []
         for y in map(lambda x: x[1], yaml):
 
             for scan in cast(
@@ -403,7 +405,7 @@ class ParameterScan1D(ParameterScan):
                 profile_chi2.append(
                     [x[1] for x in cast(list[list[float]], scan["profile"])]
                 )
-
+                snapshots_penalty: list[list[float]] = []
                 snapshots_per_data: list[list[float]] = []
                 for snapshot in cast(
                     list[dict[str, Any]],
@@ -424,16 +426,27 @@ class ParameterScan1D(ParameterScan):
                                 ).values()
                             )
                         )
+                        penalty = dict.fromkeys(
+                            cast(dict[int, float], snapshot["perDataBreakdown"]).keys(), 0.0
+                        )
+                        penalty_breakdown = snapshot.get("penaltyBreakdown")
+                        if isinstance(penalty_breakdown, list):
+                            for group in cast(list[dict[str, Any]], penalty_breakdown):
+                                for id_dataset in group["IDs"]:
+                                    if id_dataset in penalty:
+                                        penalty[id_dataset] += group["Penalty"] / len(group["IDs"])
+                        snapshots_penalty.append(list(penalty.values()))
 
                 # transpose snapshots_per_data before appending to profile_chi2_per_data
                 profile_chi2_per_data.append(list(map(list, zip(*snapshots_per_data))))
+                profile_penalty_per_data.append(list(map(list, zip(*snapshots_penalty))))
 
         self._datasets = set(y for x in datasets for y in x)
 
         # sort the parameter columns by the parameter indices
-        params, profile_params, profile_chi2, profile_chi2_per_data = zip(
+        params, profile_params, profile_chi2, profile_chi2_per_data, profile_penalty_per_data = zip(
             *sorted(
-                zip(params, profile_params, profile_chi2, profile_chi2_per_data),
+                zip(params, profile_params, profile_chi2, profile_chi2_per_data, profile_penalty_per_data),
                 key=lambda x: self.parameters_all_indices[x[0]],
             )
         )
@@ -451,6 +464,10 @@ class ParameterScan1D(ParameterScan):
                 [(p, d) for p, ds in zip(params, datasets) for d in ds],
                 names=("parameter", "id_dataset"),
             ),
+        )
+        self._profile_penalty_per_data = pd.DataFrame(
+            np.array([y for x in profile_penalty_per_data for y in x]).T,
+            columns=self._profile_chi2_per_data.columns,
         )
 
     @property
@@ -475,6 +492,17 @@ class ParameterScan1D(ParameterScan):
 
         return self._profile_chi2_per_data
 
+    @property
+    def profile_penalty_per_data(self) -> pd.DataFrame:
+        """Normalization penalty per scan point and data set, same shape as `profile_chi2_per_data`.
+        `profile_chi2` contains the penalty, `profile_chi2_per_data` does not."""
+        if self._profile_penalty_per_data is None or self._yaml_changed():
+            self._load_profile()
+
+        assert self._profile_penalty_per_data is not None
+
+        return self._profile_penalty_per_data
+
     @overload
     def plot(
         self,
@@ -491,6 +519,7 @@ class ParameterScan1D(ParameterScan):
         ) = {},
         kwargs_chi2_minimum: dict[str, Any] = {},
         kwargs_legend: dict[str, Any] = {},
+        add_norm_penalty: bool = True,
         *,
         ax: plt.Axes | Sequence[plt.Axes],
     ) -> AxesGrid:
@@ -520,6 +549,8 @@ class ParameterScan1D(ParameterScan):
             Keyword arguments to pass to `plt.Axes.plot` for the parameter minimum point shown at Δχ² = 0.
         kwargs_legend : dict[str, Any], optional
             Keyword arguments to pass to `plt.Axes.legend` for the legend of the group labels.
+        add_norm_penalty : bool, optional
+            If the normalization penalty is added to the grouped profiles, by default False. With True the grouped profiles sum up to the total Δχ².
         ax : plt.Axes | Sequence[plt.Axes] | None, optional
             The axes to plot on, by default None, meaning an `AxesGrid` is created and returned.
 
@@ -545,6 +576,7 @@ class ParameterScan1D(ParameterScan):
         ) = {},
         kwargs_chi2_minimum: dict[str, Any] = {},
         kwargs_legend: dict[str, Any] = {},
+        add_norm_penalty: bool = True,
         *,
         ax: None = ...,
     ) -> None:
@@ -574,6 +606,8 @@ class ParameterScan1D(ParameterScan):
             Keyword arguments to pass to `plt.Axes.plot` for the parameter minimum point shown at Δχ² = 0.
         kwargs_legend : dict[str, Any], optional
             Keyword arguments to pass to `plt.Axes.legend` for the legend of the group labels.
+        add_norm_penalty : bool, optional
+            If the normalization penalty is added to the grouped profiles, by default False. With True the grouped profiles sum up to the total Δχ².
         ax : plt.Axes | Sequence[plt.Axes] | None, optional
             The axes to plot on, by default None, meaning an `AxesGrid` is created and returned.
         """
@@ -594,6 +628,7 @@ class ParameterScan1D(ParameterScan):
         ) = {},
         kwargs_chi2_minimum: dict[str, Any] = {},
         kwargs_legend: dict[str, Any] = {},
+        add_norm_penalty: bool = True,
         *,
         ax: plt.Axes | Sequence[plt.Axes] | None = None,
     ) -> AxesGrid | None:
@@ -623,6 +658,8 @@ class ParameterScan1D(ParameterScan):
             Keyword arguments to pass to `plt.Axes.plot` for the parameter minimum point shown at Δχ² = 0.
         kwargs_legend : dict[str, Any], optional
             Keyword arguments to pass to `plt.Axes.legend` for the legend of the group labels.
+        add_norm_penalty : bool, optional
+            If the normalization penalty is added to the grouped profiles, by default False. With True the grouped profiles sum up to the total Δχ².
         ax : plt.Axes | Sequence[plt.Axes] | None, optional
             The axes to plot on, by default None, meaning an `AxesGrid` is created and returned.
 
@@ -661,11 +698,15 @@ class ParameterScan1D(ParameterScan):
         minimum = self.minimum_params.copy()
         minimum["chi2"] = self.minimum_chi2
 
+        profile_chi2_per_data = self.profile_chi2_per_data
+        if add_norm_penalty:
+            profile_chi2_per_data = profile_chi2_per_data + self.profile_penalty_per_data
+
         plot_scan_1d(
             ax=ax_parameters,  # pyright: ignore[reportArgumentType]
             profile_params=self.profile_params,
             profile_chi2_total=self.profile_chi2,
-            profile_chi2_per_data=self.profile_chi2_per_data,
+            profile_chi2_per_data=profile_chi2_per_data,
             parameter=parameter,
             profile_groupby=profile_groupby,
             minimum=minimum,

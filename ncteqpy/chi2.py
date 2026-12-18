@@ -128,6 +128,7 @@ class Chi2(jaml.YAMLWrapper):
                                 "perDataBreakdown": None,
                                 "nuisanceCorrBreakdown": None,
                                 "penaltyBreakdown": None,
+                                
                             }
                         ]
                     }
